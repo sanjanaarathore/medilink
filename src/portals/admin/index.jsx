@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { PortalLayout } from '../../components/layout/PortalLayout.jsx';
 import AdminLogin from './AdminLogin.jsx';
 import AdminDashboard from './AdminDashboard.jsx';
@@ -23,6 +23,7 @@ import {
 } from '../../components/common/Icons.jsx';
 import { ROLES, PORTALS } from '../../config/roles.js';
 import { getCurrentSession, logout } from '../../services/authService.js';
+import { ensureDefaultFacilityKeysSeeded } from '../../services/keyManagementService.js';
 
 const DEFAULT_ADMIN_USER = {
   userId: 'USR-ADMIN-01',
@@ -41,6 +42,12 @@ export default function AdminPortal({ activePortal = 'admin', onChangePortal = (
     return DEFAULT_ADMIN_USER;
   });
   const [activeTab, setActiveTab] = useState('dashboard');
+
+  useEffect(() => {
+    ensureDefaultFacilityKeysSeeded('1234').catch((err) => {
+      console.warn('Unable to sync default facility keys:', err.message);
+    });
+  }, []);
 
   const navItems = [
     { key: 'dashboard', label: 'Dashboard', icon: Activity },

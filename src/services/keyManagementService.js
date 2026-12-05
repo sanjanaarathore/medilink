@@ -1,7 +1,8 @@
 /**
  * @file keyManagementService.js
  * @description Healthcare facility cryptographic identity and trust directory management service.
- * Manages asymmetric key generation, PIN-based PBKDF2 private key storage wrapping in IndexedDB,
+ * Manages deterministic pre-provisioned cross-device demo keys (with automatic migration),
+ * dynamic Web Crypto key generation/rotation, PIN-based PBKDF2 private key wrapping in IndexedDB,
  * trusted public key verification, air-gap trust bundle export/import, and key revocation.
  */
 
@@ -16,7 +17,11 @@ import {
   computeSha256Fingerprint,
   canonicalizeJson
 } from '../crypto/webCryptoEngine.js';
-import { KEY_USAGES } from '../crypto/cryptoConstants.js';
+import {
+  KEY_USAGES,
+  KEY_SEED_VERSION,
+  DEMO_FACILITY_KEYPAIRS
+} from '../crypto/cryptoConstants.js';
 import { logAuditEvent, AUDIT_ACTIONS } from './auditService.js';
 import { assertPermission } from './authService.js';
 import { PERMISSIONS } from '../config/roles.js';
@@ -28,11 +33,70 @@ export const KEY_STATUS = Object.freeze({
 });
 
 /**
- * Provisions a complete cryptographic identity for a healthcare facility node.
+ * Shared internal helper to compute fingerprints, wrap private keys with PIN,
+ * and persist synchronized records in `local_credentials` and `trusted_keys`.
+ */
+async function persistFacilityKeypair({
+  facilityId,
+  facilityName,
+  facilityType,
+  ecdsaPublicJwk,
+  ecdsaPrivateJwk,
+  rsaPublicJwk,
+  rsaPrivateJwk,
+  pin,
+  seedVersion = null
+}) {
+  const ecdsaFingerprint = await computeSha256Fingerprint(canonicalizeJson(ecdsaPublicJwk));
+  const rsaFingerprint = await computeSha256Fingerprint(canonicalizeJson(rsaPublicJwk));
+
+  const wrappedSigningKey = await wrapPrivateKeyWithPin(ecdsaPrivateJwk, pin);
+  const wrappedDecryptionKey = await wrapPrivateKeyWithPin(rsaPrivateJwk, pin);
+
+  const nowIso = new Date().toISOString();
+  const validUntilDate = new Date();
+  validUntilDate.setFullYear(validUntilDate.getFullYear() + 2);
+
+  const localCredentialRecord = {
+    keyId: facilityId,
+    facilityId,
+    wrappedSigningKey,
+    wrappedDecryptionKey,
+    signingKeyFingerprint: ecdsaFingerprint,
+    encryptionKeyFingerprint: rsaFingerprint,
+    ...(seedVersion ? { seedVersion } : {}),
+    updatedAt: nowIso
+  };
+  await putRecord(STORES.LOCAL_CREDENTIALS, localCredentialRecord);
+
+  const trustRecord = {
+    facilityId,
+    facilityName,
+    facilityType,
+    signingAlgorithm: 'ECDSA P-256 (SHA-256)',
+    encryptionAlgorithm: 'RSA-OAEP (2048-bit, SHA-256)',
+    signingPublicKeyJwk: ecdsaPublicJwk,
+    encryptionPublicKeyJwk: rsaPublicJwk,
+    fingerprint: rsaFingerprint,
+    signingKeyFingerprint: ecdsaFingerprint,
+    encryptionKeyFingerprint: rsaFingerprint,
+    validFrom: nowIso,
+    validUntil: validUntilDate.toISOString(),
+    status: KEY_STATUS.ACTIVE,
+    ...(seedVersion ? { seedVersion } : {}),
+    updatedAt: nowIso
+  };
+
+  await putRecord(STORES.TRUSTED_KEYS, trustRecord);
+  return trustRecord;
+}
+
+/**
+ * Provisions a fresh cryptographic identity for a healthcare facility node (new facility or key rotation).
  * Generates both ECDSA P-256 (signing) and RSA-OAEP 2048-bit (key encapsulation) pairs.
  * Private keys are wrapped using AES-256-GCM derived via PBKDF2 (100k iter) from the user PIN.
  * Public keys are registered in the local trusted_keys directory.
- * 
+ *
  * @param {string} facilityId
  * @param {string} facilityName
  * @param {string} facilityType
@@ -44,65 +108,29 @@ export async function provisionFacilityKeypair(facilityId, facilityName, facilit
     throw new Error('Facility provisioning requires a valid facilityId and at least a 4-digit PIN.');
   }
 
-  // 1. Generate Keypairs
   const ecdsaPair = await generateEcdsaKeyPair();
   const rsaPair = await generateRsaKeyPair(2048);
 
-  // 2. Export Keys to JWK
   const ecdsaPublicJwk = await exportKeyJwk(ecdsaPair.publicKey);
   const ecdsaPrivateJwk = await exportKeyJwk(ecdsaPair.privateKey);
   const rsaPublicJwk = await exportKeyJwk(rsaPair.publicKey);
   const rsaPrivateJwk = await exportKeyJwk(rsaPair.privateKey);
 
-  // 3. Compute Deterministic Fingerprints (canonical JSON guarantees identical cross-session hashes)
-  const ecdsaFingerprint = await computeSha256Fingerprint(canonicalizeJson(ecdsaPublicJwk));
-  const rsaFingerprint = await computeSha256Fingerprint(canonicalizeJson(rsaPublicJwk));
-
-  // 4. Wrap Private Keys with PIN (PBKDF2 + AES-GCM)
-  const wrappedSigningKey = await wrapPrivateKeyWithPin(ecdsaPrivateJwk, pin);
-  const wrappedDecryptionKey = await wrapPrivateKeyWithPin(rsaPrivateJwk, pin);
-
-  // 5. Store Wrapped Credentials in IndexedDB (local_credentials)
-  const localCredentialRecord = {
-    keyId: facilityId,
-    facilityId,
-    wrappedSigningKey,
-    wrappedDecryptionKey,
-    signingKeyFingerprint: ecdsaFingerprint,
-    encryptionKeyFingerprint: rsaFingerprint,
-    updatedAt: new Date().toISOString()
-  };
-  await putRecord(STORES.LOCAL_CREDENTIALS, localCredentialRecord);
-
-  // 6. Register Public Keys in trusted_keys directory
-  const validFrom = new Date().toISOString();
-  const validUntilDate = new Date();
-  validUntilDate.setFullYear(validUntilDate.getFullYear() + 2); // 2-year validity
-
-  const trustRecord = {
+  return persistFacilityKeypair({
     facilityId,
     facilityName,
     facilityType,
-    signingAlgorithm: 'ECDSA P-256 (SHA-256)',
-    encryptionAlgorithm: 'RSA-OAEP (2048-bit, SHA-256)',
-    signingPublicKeyJwk: ecdsaPublicJwk,
-    encryptionPublicKeyJwk: rsaPublicJwk,
-    fingerprint: rsaFingerprint, // Primary facility fingerprint
-    signingKeyFingerprint: ecdsaFingerprint,
-    encryptionKeyFingerprint: rsaFingerprint,
-    validFrom,
-    validUntil: validUntilDate.toISOString(),
-    status: KEY_STATUS.ACTIVE,
-    updatedAt: validFrom
-  };
-
-  await putRecord(STORES.TRUSTED_KEYS, trustRecord);
-  return trustRecord;
+    ecdsaPublicJwk,
+    ecdsaPrivateJwk,
+    rsaPublicJwk,
+    rsaPrivateJwk,
+    pin
+  });
 }
 
 /**
  * Unwraps and returns an active in-memory CryptoKey for the specified facility and purpose.
- * 
+ *
  * @param {string} facilityId
  * @param {string} pin - Clinician authorization PIN
  * @param {'SIGNING' | 'DECRYPTION'} keyRole
@@ -146,7 +174,7 @@ export async function unlockFacilityPrivateKey(facilityId, pin, keyRole) {
 /**
  * Retrieves a facility's public key from the Trusted Facility Directory.
  * Enforces status checks (ACTIVE vs REVOKED vs EXPIRED).
- * 
+ *
  * @param {string} facilityId
  * @param {Object} [options]
  * @param {boolean} [options.requireSigning=false]
@@ -226,18 +254,13 @@ export async function getAllTrustedKeys() {
   return getAllRecords(STORES.TRUSTED_KEYS);
 }
 
-const DEFAULT_FACILITIES_TO_SEED = [
-  { facilityId: 'PHC-DHAR-04', facilityName: 'Dhar Primary Health Centre', facilityType: 'PRIMARY_HEALTH_CENTRE' },
-  { facilityId: 'PHC-NALCHHA-02', facilityName: 'Nalchha Health Sub-Centre', facilityType: 'PRIMARY_HEALTH_CENTRE' },
-  { facilityId: 'DH-INDORE-01', facilityName: 'Maharaja Yeshwantrao District Hospital, Indore', facilityType: 'DISTRICT_HOSPITAL' }
-];
-
 let activeSeedPromise = null;
 
 /**
- * Seeds default cryptographic keys for initial demo/testing facilities if unseeded or out of sync.
- * Ensures PHC-DHAR-04 and DH-INDORE-01 have matching local private keys and Trust Directory public keys.
- * Default PIN used for seed demo is '1234'.
+ * Ensures default demonstration facility keys (`PHC-DHAR-04`, `PHC-NALCHHA-02`, `DH-INDORE-01`)
+ * are seeded with the deterministic shared cross-device JWK keypairs (`DEMO_FACILITY_KEYPAIRS`).
+ * Automatically migrates browsers that previously cached old random keys when KEY_SEED_VERSION changes,
+ * while preserving Admin key rotations and REVOKED states once migrated to the current KEY_SEED_VERSION.
  *
  * @param {string} [defaultPin='1234']
  * @returns {Promise<void>}
@@ -248,51 +271,45 @@ export async function ensureDefaultFacilityKeysSeeded(defaultPin = '1234') {
   }
 
   activeSeedPromise = (async () => {
-    for (const fac of DEFAULT_FACILITIES_TO_SEED) {
-      const trustRec = await getRecord(STORES.TRUSTED_KEYS, fac.facilityId);
-      const credRec = await getRecord(STORES.LOCAL_CREDENTIALS, fac.facilityId);
+    const seedCfg = await getRecord(STORES.APP_CONFIG, 'keySeedVersion');
+    const needsSeedMigration = !seedCfg || seedCfg.value !== KEY_SEED_VERSION;
 
-      // Respect explicit administrative revocation/expiration of an existing synchronized key
-      if (trustRec && credRec) {
-        const fingerprintsMatch =
-          credRec.signingKeyFingerprint &&
-          trustRec.signingKeyFingerprint &&
-          credRec.signingKeyFingerprint === trustRec.signingKeyFingerprint &&
-          credRec.encryptionKeyFingerprint === trustRec.encryptionKeyFingerprint;
+    for (const demoFac of Object.values(DEMO_FACILITY_KEYPAIRS)) {
+      const trustRec = await getRecord(STORES.TRUSTED_KEYS, demoFac.facilityId);
+      const credRec = await getRecord(STORES.LOCAL_CREDENTIALS, demoFac.facilityId);
 
-        if (fingerprintsMatch) {
-          continue;
-        }
+      const isUpToDate =
+        !needsSeedMigration &&
+        trustRec &&
+        credRec &&
+        credRec.signingKeyFingerprint &&
+        trustRec.signingKeyFingerprint &&
+        credRec.signingKeyFingerprint === trustRec.signingKeyFingerprint &&
+        credRec.encryptionKeyFingerprint === trustRec.encryptionKeyFingerprint;
 
-        // Legacy seed without stored fingerprints on localCredentialRecord: verify public coords match
-        if (!credRec.signingKeyFingerprint && trustRec.signingPublicKeyJwk && trustRec.encryptionPublicKeyJwk) {
-          try {
-            const signKey = await unwrapPrivateKeyWithPin(credRec.wrappedSigningKey, defaultPin, 'ECDSA', KEY_USAGES.ECDSA_SIGN);
-            const signPrivJwk = await exportKeyJwk(signKey);
-            const decKey = await unwrapPrivateKeyWithPin(credRec.wrappedDecryptionKey, defaultPin, 'RSA-OAEP', KEY_USAGES.RSA_ENVELOPE_DECRYPT);
-            const decPrivJwk = await exportKeyJwk(decKey);
-
-            const ecMatch = signPrivJwk.x === trustRec.signingPublicKeyJwk.x && signPrivJwk.y === trustRec.signingPublicKeyJwk.y;
-            const rsaMatch = decPrivJwk.n === trustRec.encryptionPublicKeyJwk.n;
-            if (ecMatch && rsaMatch) {
-              continue;
-            }
-          } catch (_) {
-            // PIN mismatch or unreadable legacy credential; leave untouched if user changed PIN
-            continue;
-          }
-        }
+      if (isUpToDate) {
+        continue;
       }
 
-      // If either trust key or local credential is missing or demonstrably out-of-sync, provision atomically
-      if (!trustRec || !credRec || (credRec.signingKeyFingerprint && trustRec.signingKeyFingerprint && credRec.signingKeyFingerprint !== trustRec.signingKeyFingerprint)) {
-        await provisionFacilityKeypair(
-          fac.facilityId,
-          fac.facilityName,
-          fac.facilityType,
-          defaultPin
-        );
-      }
+      await persistFacilityKeypair({
+        facilityId: demoFac.facilityId,
+        facilityName: demoFac.facilityName,
+        facilityType: demoFac.facilityType,
+        ecdsaPublicJwk: demoFac.signingPublicKeyJwk,
+        ecdsaPrivateJwk: demoFac.signingPrivateKeyJwk,
+        rsaPublicJwk: demoFac.encryptionPublicKeyJwk,
+        rsaPrivateJwk: demoFac.encryptionPrivateKeyJwk,
+        pin: defaultPin,
+        seedVersion: KEY_SEED_VERSION
+      });
+    }
+
+    if (needsSeedMigration) {
+      await putRecord(STORES.APP_CONFIG, {
+        key: 'keySeedVersion',
+        value: KEY_SEED_VERSION,
+        updatedAt: new Date().toISOString()
+      });
     }
   })();
 

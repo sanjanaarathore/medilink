@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { PortalLayout } from '../../components/layout/PortalLayout.jsx';
 import HospitalLogin from './HospitalLogin.jsx';
 import HospitalDashboard from './HospitalDashboard.jsx';
@@ -25,6 +25,7 @@ import {
 } from '../../components/common/Icons.jsx';
 import { ROLES, PORTALS } from '../../config/roles.js';
 import { getCurrentSession, logout } from '../../services/authService.js';
+import { ensureDefaultFacilityKeysSeeded } from '../../services/keyManagementService.js';
 
 const DEFAULT_HOSPITAL_USER = {
   userId: 'USR-TRIAGE-DH-01',
@@ -47,6 +48,12 @@ export default function HospitalPortal({ activePortal = 'hospital', onChangePort
   const [currentReferral, setCurrentReferral] = useState(null);
   const [receivedEnvelope, setReceivedEnvelope] = useState(null);
   const [reassemblyProgress, setReassemblyProgress] = useState(null);
+
+  useEffect(() => {
+    ensureDefaultFacilityKeysSeeded('1234').catch((err) => {
+      console.warn('Unable to sync default facility keys:', err.message);
+    });
+  }, []);
 
   const navItems = [
     { key: 'dashboard', label: 'Casualty Overview', icon: Activity },
