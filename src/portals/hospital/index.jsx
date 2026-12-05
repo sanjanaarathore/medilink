@@ -46,6 +46,7 @@ export default function HospitalPortal({ activePortal = 'hospital', onChangePort
   const [activeTab, setActiveTab] = useState('dashboard');
   const [currentReferral, setCurrentReferral] = useState(null);
   const [receivedEnvelope, setReceivedEnvelope] = useState(null);
+  const [reassemblyProgress, setReassemblyProgress] = useState(null);
 
   const navItems = [
     { key: 'dashboard', label: 'Casualty Overview', icon: Activity },
@@ -67,6 +68,7 @@ export default function HospitalPortal({ activePortal = 'hospital', onChangePort
     const normalizedTab = tab === 'verification' ? 'verify' : tab;
     if (payload.envelope !== undefined) setReceivedEnvelope(payload.envelope);
     if (payload.referral !== undefined) setCurrentReferral(payload.referral);
+    if (payload.progress !== undefined) setReassemblyProgress(payload.progress);
     setActiveTab(normalizedTab);
   };
 
@@ -86,7 +88,13 @@ export default function HospitalPortal({ activePortal = 'hospital', onChangePort
       case 'upload':
         return <QRImageUpload onNavigate={navigateTab} />;
       case 'progress':
-        return <MultiPartQRProgress onNavigate={navigateTab} />;
+        return (
+          <MultiPartQRProgress
+            progress={reassemblyProgress}
+            envelope={receivedEnvelope}
+            onNavigate={navigateTab}
+          />
+        );
       case 'verify':
         return (
           <ReferralVerification

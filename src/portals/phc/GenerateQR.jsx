@@ -11,7 +11,7 @@ import {
   ArrowLeft,
   Printer
 } from '../../components/common/Icons.jsx';
-import { chunkReferralEnvelope, downloadSvgImage } from '../../qr/qrEngine.js';
+import { chunkReferralEnvelope, downloadQrPngImage } from '../../qr/qrEngine.js';
 
 export default function GenerateQR({ referral, qrPackage: initialQrPackage, envelope: initialEnvelope, onNavigate }) {
   const [activeFrame, setActiveFrame] = useState(1);
@@ -51,14 +51,14 @@ export default function GenerateQR({ referral, qrPackage: initialQrPackage, enve
 
   const handleDownloadActiveFrame = () => {
     if (!currentFrame) return;
-    downloadSvgImage(currentFrame.svg, `MediLink_QR_${refIdShort}_Frame_${currentFrame.seq}.svg`);
+    downloadQrPngImage(currentFrame.frameString, `MediLink_QR_${refIdShort}_Frame_${currentFrame.seq}.png`);
   };
 
   const handleDownloadAllFrames = () => {
     if (!qrPackage?.frames) return;
     qrPackage.frames.forEach((f, idx) => {
       setTimeout(() => {
-        downloadSvgImage(f.svg, `MediLink_QR_${refIdShort}_Frame_${f.seq}_of_${totalFrames}.svg`);
+        downloadQrPngImage(f.frameString, `MediLink_QR_${refIdShort}_Frame_${f.seq}_of_${totalFrames}.png`);
       }, idx * 200);
     });
   };

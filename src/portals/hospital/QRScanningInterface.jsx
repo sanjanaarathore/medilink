@@ -8,28 +8,40 @@ import {
   Upload,
   Terminal
 } from '../../components/common/Icons.jsx';
-import { createReassemblySession } from '../../qr/qrScannerEngine.js';
+import { createReassemblySession, extractMlo1Frames } from '../../qr/qrScannerEngine.js';
+import { decodeQrFromVideoFrame } from '../../qr/qrImageDecoder.js';
 
 export default function QRScanningInterface({ onNavigate }) {
   const [inputMode, setInputMode] = useState('camera'); // 'camera' or 'manual'
   const [cameraPermissionDenied, setCameraPermissionDenied] = useState(false);
   const [cameraActive, setCameraActive] = useState(false);
-  const videoRef = useRef(null);
+  const [lastScanFeedback, setLastScanFeedback] = useState('Align MLO1 QR code inside target reticle...');
 
-  // Manual Frame Paste state
+  const videoRef = useRef(null);
+  const offscreenCanvasRef = useRef(null);
+  const streamRef = useRef(null);
+
+  // Manual Frame Paste & shared reassembly session state
   const [manualText, setManualText] = useState('');
   const [session] = useState(() => createReassemblySession());
   const [sessionStatus, setSessionStatus] = useState(() => session.getStatus());
   const [manualNotice, setManualNotice] = useState('');
   const [noticeType, setNoticeType] = useState('info'); // 'info' | 'success' | 'error'
 
+  const stopCameraTracks = () => {
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((t) => t.stop());
+      streamRef.current = null;
+    }
+    setCameraActive(false);
+  };
+
   useEffect(() => {
     if (inputMode !== 'camera') {
-      setCameraActive(false);
+      stopCameraTracks();
       return;
     }
 
-    let activeStream = null;
     let cancelled = false;
 
     async function startCamera() {
@@ -37,24 +49,39 @@ export default function QRScanningInterface({ onNavigate }) {
         setCameraPermissionDenied(true);
         return;
       }
+
+      let activeStream = null;
       try {
         activeStream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: 'environment' }
+          video: {
+            facingMode: { ideal: 'environment' },
+            width: { ideal: 1280 },
+            height: { ideal: 720 }
+          }
         });
-        if (cancelled) {
-          activeStream.getTracks().forEach((t) => t.stop());
+      } catch (_) {
+        // Fallback for webcams that reject HD/facingMode constraints
+        try {
+          activeStream = await navigator.mediaDevices.getUserMedia({ video: true });
+        } catch (err) {
+          if (!cancelled) {
+            setCameraPermissionDenied(true);
+            setCameraActive(false);
+          }
           return;
         }
-        setCameraPermissionDenied(false);
-        setCameraActive(true);
-        if (videoRef.current) {
-          videoRef.current.srcObject = activeStream;
-        }
-      } catch (_) {
-        if (!cancelled) {
-          setCameraPermissionDenied(true);
-          setCameraActive(false);
-        }
+      }
+
+      if (cancelled) {
+        activeStream.getTracks().forEach((t) => t.stop());
+        return;
+      }
+
+      streamRef.current = activeStream;
+      setCameraPermissionDenied(false);
+      setCameraActive(true);
+      if (videoRef.current) {
+        videoRef.current.srcObject = activeStream;
       }
     }
 
@@ -62,16 +89,64 @@ export default function QRScanningInterface({ onNavigate }) {
 
     return () => {
       cancelled = true;
-      if (activeStream) {
-        activeStream.getTracks().forEach((t) => t.stop());
-      }
+      stopCameraTracks();
     };
   }, [inputMode]);
+
+  // Continuous jsQR decoding loop on offscreen canvas (150ms interval; no BarcodeDetector dependency)
+  useEffect(() => {
+    if (!cameraActive || inputMode !== 'camera') return;
+
+    if (!offscreenCanvasRef.current && typeof document !== 'undefined') {
+      offscreenCanvasRef.current = document.createElement('canvas');
+    }
+
+    let finished = false;
+    const scanTimer = setInterval(() => {
+      if (finished || !videoRef.current || !offscreenCanvasRef.current) return;
+
+      const decodedText = decodeQrFromVideoFrame(videoRef.current, offscreenCanvasRef.current);
+      if (!decodedText) return;
+
+      const frames = extractMlo1Frames(decodedText);
+      if (frames.length === 0) return;
+
+      for (const frameLine of frames) {
+        const res = session.ingestFrame(frameLine);
+        const status = session.getStatus();
+        setSessionStatus(status);
+
+        if (res.status === 'COMPLETE' && res.envelope) {
+          finished = true;
+          clearInterval(scanTimer);
+          setLastScanFeedback(
+            `Reassembly Complete (${status.receivedCount}/${status.totalFrames} frames)! Transitioning to verification...`
+          );
+          stopCameraTracks();
+          setTimeout(() => {
+            if (onNavigate) {
+              onNavigate('verify', { envelope: res.envelope, progress: status });
+            }
+          }, 300);
+          return;
+        } else if (res.status === 'BUFFERING') {
+          setLastScanFeedback(
+            `Captured Frame ${res.seq}/${res.total} (Missing: ${status.missingFrames.join(', ') || 'None'})`
+          );
+        } else if (res.status === 'CORRUPTED' || res.status === 'INVALID') {
+          setLastScanFeedback(`Frame ignored (${res.error})`);
+        }
+      }
+    }, 150);
+
+    return () => clearInterval(scanTimer);
+  }, [cameraActive, inputMode, session, onNavigate]);
 
   const handleResetScan = () => {
     session.reset();
     setSessionStatus(session.getStatus());
     setManualNotice('');
+    setLastScanFeedback('Align MLO1 QR code inside target reticle...');
     setCameraPermissionDenied(false);
     setInputMode('camera');
   };
@@ -81,19 +156,9 @@ export default function QRScanningInterface({ onNavigate }) {
     const raw = manualText.trim();
     if (!raw) return;
 
-    // Split on newlines, trim whitespace, drop blank lines, and normalize optional prefixes before MLO1|
-    const lines = raw
-      .split(/\r?\n/)
-      .map((line) => {
-        const trimmed = line.trim();
-        const mloIdx = trimmed.indexOf('MLO1|');
-        return mloIdx >= 0 ? trimmed.slice(mloIdx) : trimmed;
-      })
-      .filter((line) => line.length > 0);
-
+    const lines = extractMlo1Frames(raw);
     if (lines.length === 0) return;
 
-    // Reset stale partial buffers when pasting a multi-line referral batch
     if (lines.length > 1) {
       session.reset();
     }
@@ -105,7 +170,6 @@ export default function QRScanningInterface({ onNavigate }) {
     for (const line of lines) {
       let res = session.ingestFrame(line);
 
-      // If single frame from a new referral arrives while an old incomplete buffer exists, switch sessions cleanly
       if (res.status === 'IGNORED_OTHER_SESSION' && lines.length === 1) {
         session.reset();
         res = session.ingestFrame(line);
@@ -136,7 +200,7 @@ export default function QRScanningInterface({ onNavigate }) {
       setManualText('');
       setTimeout(() => {
         if (onNavigate) {
-          onNavigate('verify', { envelope: lastResult.envelope });
+          onNavigate('verify', { envelope: lastResult.envelope, progress: updatedStatus });
         }
       }, 400);
     } else if (duplicateCount > 0 && updatedStatus.receivedCount === lastResult?.receivedCount) {
@@ -160,7 +224,7 @@ export default function QRScanningInterface({ onNavigate }) {
         <div>
           <h2 className="text-base font-bold text-slate-900">Optical Barcode Scanner</h2>
           <p className="text-xs text-slate-500">
-            Scan high-density referral barcode or paste serialized MLO1 frame strings
+            Scan live webcam QR frames (jsQR offline engine) or paste serialized MLO1 frames
           </p>
         </div>
         <div className="flex items-center space-x-2">
@@ -192,7 +256,7 @@ export default function QRScanningInterface({ onNavigate }) {
               <div>
                 <h3 className="text-sm font-bold text-amber-900">Camera Access Denied or Unavailable</h3>
                 <p className="text-xs text-amber-700 max-w-md mx-auto mt-1">
-                  Unable to open a local camera stream on this workstation. Use Manual MLO1 Paste or upload a captured QR image.
+                  Unable to open a local camera stream on this workstation. Use Multi-File Image Upload or Manual MLO1 Paste.
                 </p>
               </div>
 
@@ -200,18 +264,18 @@ export default function QRScanningInterface({ onNavigate }) {
                 <Button
                   variant="primary"
                   size="sm"
-                  icon={Terminal}
-                  onClick={() => setInputMode('manual')}
+                  icon={Upload}
+                  onClick={() => onNavigate && onNavigate('upload')}
                 >
-                  Paste Raw MLO1 Frames
+                  Upload QR Image Files (.png, .jpg)
                 </Button>
                 <Button
                   variant="outline"
                   size="sm"
-                  icon={Upload}
-                  onClick={() => onNavigate && onNavigate('upload')}
+                  icon={Terminal}
+                  onClick={() => setInputMode('manual')}
                 >
-                  Upload Barcode Image File
+                  Paste Raw MLO1 Frames
                 </Button>
                 <Button
                   variant="outline"
@@ -243,27 +307,57 @@ export default function QRScanningInterface({ onNavigate }) {
                 <div className="absolute top-4 inset-x-4 flex items-center justify-between z-30">
                   <Badge variant="neutral" size="sm" className="bg-black/60 text-white border-white/20">
                     <Camera className="w-3.5 h-3.5 text-emerald-400" />
-                    <span>{cameraActive ? 'Camera Stream Ready' : 'Initializing Camera...'}</span>
+                    <span>{cameraActive ? 'jsQR Live Scanner (HD)' : 'Initializing Camera...'}</span>
                   </Badge>
-                  <Badge variant="urgent" size="sm">
-                    {`Frames: ${sessionStatus.receivedCount} / ${sessionStatus.totalFrames || '?'}`}
+                  <Badge variant={sessionStatus.isComplete ? 'success' : 'urgent'} size="sm">
+                    {`Captured ${sessionStatus.receivedCount} / ${sessionStatus.totalFrames || '?'}`}
                   </Badge>
                 </div>
 
                 <div className="absolute bottom-4 inset-x-4 text-center z-30">
                   <div className="inline-block bg-black/80 backdrop-blur-sm text-white px-4 py-2 rounded-lg text-xs font-mono border border-white/10">
-                    Position MLO1 QR code inside reticle or switch to Manual Paste
+                    {lastScanFeedback}
                   </div>
                 </div>
               </div>
 
-              <div className="bg-white border border-slate-200 rounded-lg p-4 shadow-card flex items-center justify-between">
-                <Button variant="outline" size="sm" icon={RefreshCw} onClick={handleResetScan}>
-                  Restart Scanner
-                </Button>
-                <Button variant="primary" size="sm" icon={Terminal} onClick={() => setInputMode('manual')}>
-                  Switch to Manual Paste
-                </Button>
+              {/* Live Frame Progress Tracker */}
+              <div className="bg-white border border-slate-200 rounded-lg p-4 shadow-card space-y-3 text-xs">
+                <div className="flex items-center justify-between font-semibold text-slate-700">
+                  <span>
+                    {sessionStatus.activeRefId
+                      ? `Referral #${sessionStatus.activeRefId}: Captured [${sessionStatus.receivedFrames.join(', ')}] of ${sessionStatus.totalFrames}`
+                      : 'Awaiting first MLO1 QR frame...'}
+                  </span>
+                  <span className="font-mono text-medteal-700">{sessionStatus.percentComplete}%</span>
+                </div>
+                {sessionStatus.totalFrames > 0 && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {Array.from({ length: sessionStatus.totalFrames }, (_, idx) => idx + 1).map((seq) => {
+                      const captured = sessionStatus.receivedFrames.includes(seq);
+                      return (
+                        <span
+                          key={seq}
+                          className={`px-2 py-0.5 rounded font-mono text-[11px] border ${
+                            captured
+                              ? 'bg-emerald-50 text-emerald-800 border-emerald-300 font-bold'
+                              : 'bg-slate-50 text-slate-400 border-slate-200'
+                          }`}
+                        >
+                          #{seq}
+                        </span>
+                      );
+                    })}
+                  </div>
+                )}
+                <div className="flex items-center justify-between pt-1">
+                  <Button variant="outline" size="sm" icon={RefreshCw} onClick={handleResetScan}>
+                    Reset Scanner
+                  </Button>
+                  <Button variant="primary" size="sm" icon={Terminal} onClick={() => setInputMode('manual')}>
+                    Switch to Manual Paste
+                  </Button>
+                </div>
               </div>
             </div>
           )}

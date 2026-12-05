@@ -19,6 +19,7 @@
     "@capacitor/filesystem": "^6.0.1",
     "@zxing/library": "^0.21.3",
     "idb": "^8.0.0",
+    "jsqr": "^1.4.0",
     "lucide-react": "^0.441.0",
     "qrcode": "^1.5.4",
     "react": "^18.3.1",

@@ -6,12 +6,30 @@
 
 import { parseFrame, QR_PROTOCOL } from './protocol.js';
 
+/**
+ * Extracts and normalizes MLO1 frame strings from raw text (supports whitespace/blank lines/prefixes).
+ * @param {string} text
+ * @returns {string[]}
+ */
+export function extractMlo1Frames(text) {
+  if (!text || typeof text !== 'string') return [];
+  return text
+    .split(/\r?\n/)
+    .map((line) => {
+      const trimmed = line.trim();
+      const idx = trimmed.indexOf(`${QR_PROTOCOL.MAGIC_PREFIX}${QR_PROTOCOL.DELIMITER}`);
+      return idx >= 0 ? trimmed.slice(idx) : trimmed;
+    })
+    .filter((line) => line.length > 0);
+}
+
 export class MultiPartReassemblyManager {
   constructor(timeoutMs = 120000) {
     this.timeoutMs = timeoutMs;
     this.activeRefId = null;
     this.totalFrames = 0;
     this.chunks = new Map(); // seq (number) -> data (string)
+    this.frameMeta = new Map(); // seq (number) -> { seq, total, crc32, bytes, refIdShort }
     this.lastActivity = Date.now();
   }
 
@@ -22,6 +40,7 @@ export class MultiPartReassemblyManager {
     this.activeRefId = null;
     this.totalFrames = 0;
     this.chunks.clear();
+    this.frameMeta.clear();
     this.lastActivity = Date.now();
   }
 
@@ -52,7 +71,7 @@ export class MultiPartReassemblyManager {
   /**
    * Ingests a raw QR frame string.
    * Performs MLO1 header validation, CRC32 verification, deduplication, and completion check.
-   * 
+   *
    * @param {string} rawString
    * @returns {{status: 'COMPLETE' | 'BUFFERING' | 'DUPLICATE' | 'CORRUPTED' | 'IGNORED_OTHER_SESSION' | 'INVALID' | 'PARSE_ERROR', refIdShort?: string, seq?: number, total?: number, receivedCount?: number, missingFrames?: number[], percentComplete?: number, envelope?: Object, error?: string}}
    */
@@ -73,14 +92,12 @@ export class MultiPartReassemblyManager {
       };
     }
 
-    const { refIdShort, seq, total, data } = parsed.frame;
+    const { refIdShort, seq, total, crc32, data } = parsed.frame;
 
-    // Check if new referral session
     if (!this.activeRefId) {
       this.activeRefId = refIdShort;
       this.totalFrames = total;
     } else if (this.activeRefId !== refIdShort) {
-      // Frame belongs to another referral
       return {
         status: 'IGNORED_OTHER_SESSION',
         refIdShort,
@@ -88,7 +105,6 @@ export class MultiPartReassemblyManager {
       };
     }
 
-    // Check for duplicate frame
     if (this.chunks.has(seq)) {
       return {
         status: 'DUPLICATE',
@@ -101,12 +117,17 @@ export class MultiPartReassemblyManager {
       };
     }
 
-    // Store new chunk
     this.chunks.set(seq, data);
+    this.frameMeta.set(seq, {
+      seq,
+      total,
+      refIdShort,
+      crc32,
+      bytes: data.length,
+      status: 'VERIFIED_OK'
+    });
 
-    // Check if all frames have been collected
     if (this.chunks.size === this.totalFrames) {
-      // Reassemble in exact sequence order (1 .. total)
       const segments = [];
       for (let i = 1; i <= this.totalFrames; i++) {
         segments.push(this.chunks.get(i));
@@ -149,11 +170,14 @@ export class MultiPartReassemblyManager {
    * @returns {Object}
    */
   getStatus() {
+    const receivedFrames = Array.from(this.chunks.keys()).sort((a, b) => a - b);
+    const frameDetails = receivedFrames.map((seq) => this.frameMeta.get(seq));
     return {
       activeRefId: this.activeRefId,
       totalFrames: this.totalFrames,
       receivedCount: this.chunks.size,
-      receivedFrames: Array.from(this.chunks.keys()).sort((a, b) => a - b),
+      receivedFrames,
+      frameDetails,
       missingFrames: this.getMissingFrames(),
       percentComplete: this.getPercentComplete(),
       isComplete: this.totalFrames > 0 && this.chunks.size === this.totalFrames
@@ -177,10 +201,7 @@ export function createReassemblySession(timeoutMs) {
  */
 export function ingestBatchFrames(text) {
   const manager = new MultiPartReassemblyManager();
-  const lines = text
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter((l) => l.length > 0 && l.startsWith(QR_PROTOCOL.MAGIC_PREFIX));
+  const lines = extractMlo1Frames(text).filter((l) => l.startsWith(QR_PROTOCOL.MAGIC_PREFIX));
 
   let lastResult = null;
   for (const line of lines) {
@@ -194,4 +215,3 @@ export function ingestBatchFrames(text) {
     lastResult
   };
 }
-
