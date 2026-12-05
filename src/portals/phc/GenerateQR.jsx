@@ -12,7 +12,6 @@ import {
   Printer
 } from '../../components/common/Icons.jsx';
 import { chunkReferralEnvelope, downloadSvgImage } from '../../qr/qrEngine.js';
-import { generateSyntheticReferral } from '../../utils/syntheticData.js';
 
 export default function GenerateQR({ referral, qrPackage: initialQrPackage, envelope: initialEnvelope, onNavigate }) {
   const [activeFrame, setActiveFrame] = useState(1);
@@ -21,37 +20,23 @@ export default function GenerateQR({ referral, qrPackage: initialQrPackage, enve
   const [viewMode, setViewMode] = useState('carousel'); // 'carousel' or 'printable'
   const [copiedFrames, setCopiedFrames] = useState(false);
 
-  const activeReferral = referral || generateSyntheticReferral();
+  const activeReferral = referral || null;
+  const sealedEnvelope = initialEnvelope || activeReferral?.sealedEnvelope || null;
 
-  // If initialQrPackage was passed, use it; otherwise chunk the active referral or synthetic envelope
+  // Strictly use real sealed envelope or pre-chunked QR package (never fabricate dummy signatures)
   const qrPackage = useMemo(() => {
-    if (initialQrPackage && initialQrPackage.frames) {
+    if (initialQrPackage && Array.isArray(initialQrPackage.frames) && initialQrPackage.frames.length > 0) {
       return initialQrPackage;
     }
-    const sampleEnvelope = initialEnvelope || {
-      version: '1.0.0',
-      referralId: activeReferral.referralId,
-      senderFacilityId: activeReferral.originatingFacilityId,
-      recipientFacilityId: activeReferral.destinationFacilityId,
-      timestamp: activeReferral.createdAt || new Date().toISOString(),
-      algorithms: {
-        symmetric: 'AES-256-GCM',
-        keyEncapsulation: 'RSA-OAEP-SHA256',
-        signature: 'ECDSA-P256-SHA256'
-      },
-      nonce: 'b25jZUV4YW1wbGVWYWx1ZQ==',
-      ciphertext: 'Y2lwaGVydGV4dEV4YW1wbGVWYWx1ZVBheWxvYWQxMjM0NTY3ODkwYWJjZGVm',
-      authTag: 'YXV0aFRhZ0V4YW1wbGUxNjg=',
-      wrappedSessionKey: 'd3JhcHBlZFNlc3Npb25LZXlCYXNlNjQ=',
-      senderKeyFingerprint: 'SHA256:8f3a9e21b47c0a91',
-      digitalSignature: 'ZGlnaXRhbFNpZ25hdHVyZUV4YW1wbGVCYXNlNjQ='
-    };
-    return chunkReferralEnvelope(sampleEnvelope, 400);
-  }, [initialQrPackage, initialEnvelope, activeReferral]);
+    if (sealedEnvelope && sealedEnvelope.digitalSignature && sealedEnvelope.ciphertext) {
+      return chunkReferralEnvelope(sealedEnvelope, 400);
+    }
+    return null;
+  }, [initialQrPackage, sealedEnvelope]);
 
-  const totalFrames = qrPackage.totalFrames || 1;
-  const currentFrame = qrPackage.frames[activeFrame - 1] || qrPackage.frames[0];
-  const refIdShort = qrPackage.refIdShort || 'd3b07384';
+  const totalFrames = qrPackage?.totalFrames || 0;
+  const currentFrame = qrPackage?.frames?.[activeFrame - 1] || qrPackage?.frames?.[0] || null;
+  const refIdShort = qrPackage?.refIdShort || (activeReferral?.referralId ? activeReferral.referralId.replace(/-/g, '').slice(0, 8) : '');
 
   // Carousel playback timer
   useEffect(() => {
@@ -70,6 +55,7 @@ export default function GenerateQR({ referral, qrPackage: initialQrPackage, enve
   };
 
   const handleDownloadAllFrames = () => {
+    if (!qrPackage?.frames) return;
     qrPackage.frames.forEach((f, idx) => {
       setTimeout(() => {
         downloadSvgImage(f.svg, `MediLink_QR_${refIdShort}_Frame_${f.seq}_of_${totalFrames}.svg`);
@@ -78,7 +64,7 @@ export default function GenerateQR({ referral, qrPackage: initialQrPackage, enve
   };
 
   const serializedFramesText = useMemo(
-    () => qrPackage.frames.map((f) => f.frameString).join('\n'),
+    () => (qrPackage?.frames ? qrPackage.frames.map((f) => f.frameString).join('\n') : ''),
     [qrPackage]
   );
 
@@ -93,6 +79,28 @@ export default function GenerateQR({ referral, qrPackage: initialQrPackage, enve
       setCopiedFrames(false);
     }
   };
+
+  if (!qrPackage) {
+    return (
+      <div className="max-w-2xl mx-auto">
+        <Card title="Referral Not Yet Cryptographically Sealed" icon={QrCode}>
+          <div className="space-y-4 text-xs text-slate-600">
+            <p>
+              To generate verifiable <span className="font-mono font-semibold">MLO1</span> encrypted QR frames, first create or select a referral and sign it with your Medical Officer PIN.
+            </p>
+            <div className="flex items-center space-x-3">
+              <Button variant="primary" size="sm" onClick={() => onNavigate && onNavigate('preview')}>
+                Go to Referral Preview &amp; Sign
+              </Button>
+              <Button variant="outline" size="sm" onClick={() => onNavigate && onNavigate('createReferral')}>
+                Create New Referral
+              </Button>
+            </div>
+          </div>
+        </Card>
+      </div>
+    );
+  }
 
   return (
     <div className="max-w-4xl space-y-6">

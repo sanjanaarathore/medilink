@@ -123,7 +123,10 @@ export async function sealReferralPackage(referralId, callerUser, pin = '1234') 
     throw new Error(`Referral '${referralId}' not found in outgoing register.`);
   }
 
-  // 1. Fetch trusted recipient Hospital public key
+  // 1. Fetch trusted sender PHC signing metadata and trusted recipient Hospital encryption public key
+  const senderFacility = await getTrustedFacility(callerUser.facilityId, {
+    requireSigning: true
+  });
   const recipientFacility = await getTrustedFacility(referral.destinationFacilityId, {
     requireEncryption: true
   });
@@ -140,7 +143,7 @@ export async function sealReferralPackage(referralId, callerUser, pin = '1234') 
     recipientFacilityId: referral.destinationFacilityId,
     referralId: referral.referralId,
     timestamp: new Date().toISOString(),
-    senderKeyFingerprint: recipientFacility.signingKeyFingerprint
+    senderKeyFingerprint: senderFacility.signingKeyFingerprint
   });
 
   // 4. Generate MLO1 QR Frames
@@ -249,14 +252,17 @@ export async function ingestDecryptedReferral(decryptedRecord, callerUser) {
     referralId: decryptedRecord.referralId,
     originatingFacilityId: decryptedRecord.originatingFacilityId,
     originatingFacilityName: decryptedRecord.originatingFacilityName,
+    destinationFacilityId: decryptedRecord.destinationFacilityId,
+    destinationFacilityName: decryptedRecord.destinationFacilityName,
     patientName: decryptedRecord.patient?.fullName || 'Unknown Patient',
     patient: decryptedRecord.patient,
     priority: decryptedRecord.priority,
     provisionalDiagnosis: decryptedRecord.provisionalDiagnosis,
     referralReason: decryptedRecord.referralReason,
+    clinicalSummary: decryptedRecord.clinicalSummary || '',
     vitals: decryptedRecord.vitals,
     medicationsGiven: decryptedRecord.medicationsGiven || [],
-    allergies: decryptedRecord.allergies || [],
+    allergies: decryptedRecord.allergies || decryptedRecord.patient?.medicalHistory?.allergies || [],
     triageStatus: 'TRIAGED',
     assignedBed: 'ICU Bay 02',
     signatureStatus: 'VERIFIED_AUTHENTIC',

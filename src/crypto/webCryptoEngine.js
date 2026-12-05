@@ -94,13 +94,15 @@ export function canonicalizeJson(value) {
   }
 
   if (Array.isArray(value)) {
-    return `[${value.map((item) => canonicalizeJson(item)).join(',')}]`;
+    return `[${value.map((item) => (item === undefined ? 'null' : canonicalizeJson(item))).join(',')}]`;
   }
 
   const sortedKeys = Object.keys(value).sort();
-  const pairs = sortedKeys.map((key) => {
-    return `${JSON.stringify(key)}:${canonicalizeJson(value[key])}`;
-  });
+  const pairs = [];
+  for (const key of sortedKeys) {
+    if (value[key] === undefined) continue;
+    pairs.push(`${JSON.stringify(key)}:${canonicalizeJson(value[key])}`);
+  }
 
   return `{${pairs.join(',')}}`;
 }

@@ -25,7 +25,6 @@ import {
 } from '../../components/common/Icons.jsx';
 import { ROLES, PORTALS } from '../../config/roles.js';
 import { getCurrentSession, logout } from '../../services/authService.js';
-import { generateSyntheticReferral } from '../../utils/syntheticData.js';
 
 const DEFAULT_HOSPITAL_USER = {
   userId: 'USR-TRIAGE-DH-01',
@@ -45,7 +44,7 @@ export default function HospitalPortal({ activePortal = 'hospital', onChangePort
   });
 
   const [activeTab, setActiveTab] = useState('dashboard');
-  const [currentReferral, setCurrentReferral] = useState(generateSyntheticReferral());
+  const [currentReferral, setCurrentReferral] = useState(null);
   const [receivedEnvelope, setReceivedEnvelope] = useState(null);
 
   const navItems = [

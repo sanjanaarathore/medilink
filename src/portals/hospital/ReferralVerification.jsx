@@ -1,22 +1,16 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Card } from '../../components/common/Card.jsx';
 import { Button, Badge } from '../../components/common/Button.jsx';
 import {
   ShieldCheck,
   Lock,
   Unlock,
-  Key,
   CheckCircle2,
   AlertTriangle,
-  ArrowRight,
-  ArrowLeft
+  Scan
 } from '../../components/common/Icons.jsx';
-import { generateSyntheticReferral } from '../../utils/syntheticData.js';
-import {
-  verifyAndIngestReferralEnvelope,
-  sealReferralPackage,
-  createReferral
-} from '../../services/referralService.js';
+import { verifyAndIngestReferralEnvelope } from '../../services/referralService.js';
+import { getTrustedFacility, ensureDefaultFacilityKeysSeeded } from '../../services/keyManagementService.js';
 
 export default function ReferralVerification({
   envelope,
@@ -27,17 +21,72 @@ export default function ReferralVerification({
   const [isDecrypting, setIsDecrypting] = useState(false);
   const [decryptionComplete, setDecryptionComplete] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
-  const [decryptedRecord, setDecryptedRecord] = useState(null);
+  const [senderTrustInfo, setSenderTrustInfo] = useState({ status: 'CHECKING', facilityName: '' });
+
+  useEffect(() => {
+    let cancelled = false;
+    async function inspectSenderTrust() {
+      if (!envelope?.senderFacilityId) return;
+      try {
+        await ensureDefaultFacilityKeysSeeded('1234');
+        const trusted = await getTrustedFacility(envelope.senderFacilityId, { requireSigning: true });
+        if (!cancelled) {
+          setSenderTrustInfo({
+            status: 'VERIFIED_TRUSTED',
+            facilityName: trusted.facilityName,
+            fingerprint: trusted.signingKeyFingerprint
+          });
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setSenderTrustInfo({
+            status: 'UNTRUSTED',
+            facilityName: envelope.senderFacilityId,
+            error: err.message
+          });
+        }
+      }
+    }
+    inspectSenderTrust();
+    return () => { cancelled = true; };
+  }, [envelope]);
+
+  if (!envelope) {
+    return (
+      <div className="max-w-2xl mx-auto">
+        <Card title="No Encrypted Referral Envelope Loaded" icon={ShieldCheck}>
+          <div className="space-y-4 text-xs text-slate-600">
+            <p>
+              No reassembled <span className="font-mono font-semibold">MLO1</span> referral envelope is loaded for signature verification.
+              Scan QR frames with your camera or paste serialized <span className="font-mono">MLO1</span> frames first.
+            </p>
+            <div>
+              <Button
+                variant="primary"
+                size="sm"
+                icon={Scan}
+                onClick={() => onNavigate && onNavigate('scan')}
+              >
+                Open QR Scanner / Manual Paste
+              </Button>
+            </div>
+          </div>
+        </Card>
+      </div>
+    );
+  }
 
   const verificationDetails = {
-    referralId: envelope?.referralId || 'd3b07384-d113-49fb-a796-03f6f1c7d21a',
-    senderFacilityId: envelope?.senderFacilityId || 'PHC-DHAR-04',
-    senderFacilityName: envelope?.senderFacilityId === 'PHC-DHAR-04' ? 'Dhar Primary Health Centre' : 'Primary Health Centre',
-    recipientFacilityId: envelope?.recipientFacilityId || currentUser.facilityId || 'DH-INDORE-01',
-    signingAlgorithm: envelope?.algorithms?.signature || 'ECDSA P-256 with SHA-256',
-    signingKeyFingerprint: envelope?.senderKeyFingerprint || 'SHA256:8f3a9e21...b47c0a91',
-    encryptionAlgorithm: envelope?.algorithms ? `${envelope.algorithms.keyEncapsulation} + ${envelope.algorithms.symmetric}` : 'RSA-OAEP (2048-bit) + AES-256-GCM',
-    timestamp: envelope?.timestamp || '2026-11-24 10:30:15 UTC'
+    referralId: envelope.referralId,
+    senderFacilityId: envelope.senderFacilityId,
+    senderFacilityName: senderTrustInfo.facilityName || envelope.senderFacilityId,
+    recipientFacilityId: envelope.recipientFacilityId,
+    signingAlgorithm: envelope.algorithms?.signature || 'ECDSA-P256-SHA256',
+    signingKeyFingerprint: envelope.senderKeyFingerprint || senderTrustInfo.fingerprint || 'Not specified',
+    encryptionAlgorithm: envelope.algorithms
+      ? `${envelope.algorithms.keyEncapsulation} + ${envelope.algorithms.symmetric}`
+      : 'RSA-OAEP-SHA256 + AES-256-GCM',
+    timestamp: envelope.timestamp
   };
 
   const handleDecrypt = async (e) => {
@@ -46,32 +95,12 @@ export default function ReferralVerification({
     setErrorMessage('');
 
     try {
-      let envelopeToDecrypt = envelope;
-
-      // If no live scanned envelope was passed, create and seal one for demonstration
-      if (!envelopeToDecrypt) {
-        const phcDoctor = {
-          userId: 'USR-DOC-PHC-01',
-          fullName: 'Dr. Rajesh Sharma, MBBS',
-          role: 'PHC_DOCTOR',
-          facilityId: 'PHC-DHAR-04'
-        };
-        const sampleRef = generateSyntheticReferral();
-        sampleRef.originatingFacilityId = 'PHC-DHAR-04';
-        sampleRef.destinationFacilityId = currentUser.facilityId || 'DH-INDORE-01';
-
-        await createReferral(sampleRef, phcDoctor);
-        const sealed = await sealReferralPackage(sampleRef.referralId, phcDoctor, '1234');
-        envelopeToDecrypt = sealed.envelope;
-      }
-
       const ingested = await verifyAndIngestReferralEnvelope(
-        envelopeToDecrypt,
+        envelope,
         currentUser,
         pin
       );
 
-      setDecryptedRecord(ingested);
       setIsDecrypting(false);
       setDecryptionComplete(true);
 
@@ -79,7 +108,7 @@ export default function ReferralVerification({
         if (onNavigate) {
           onNavigate('details', { referral: ingested });
         }
-      }, 1200);
+      }, 600);
     } catch (err) {
       setIsDecrypting(false);
       setErrorMessage(err.message || 'Verification or Decryption Failed.');
@@ -90,7 +119,7 @@ export default function ReferralVerification({
     <div className="max-w-3xl mx-auto space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <h2 className="text-base font-bold text-slate-900">Cryptographic Verification & Decryption</h2>
+          <h2 className="text-base font-bold text-slate-900">Cryptographic Verification &amp; Decryption</h2>
           <p className="text-xs text-slate-500">
             Verify originating facility digital signature and decrypt confidential clinical payload
           </p>
@@ -114,7 +143,7 @@ export default function ReferralVerification({
         <div className="p-4 bg-emerald-50 border border-emerald-200 rounded-lg flex items-center space-x-3 text-xs text-emerald-900">
           <CheckCircle2 className="w-5 h-5 text-emerald-600 flex-shrink-0" />
           <div>
-            <div className="font-bold">Decryption Confirmed & Persisted to Received Store</div>
+            <div className="font-bold">Decryption Confirmed &amp; Persisted to Received Store</div>
             <div className="text-[11px] text-emerald-700">AES-256-GCM authentication tag valid. Transitioning to clinical intake...</div>
           </div>
         </div>
@@ -133,16 +162,22 @@ export default function ReferralVerification({
                 <span className="font-bold text-slate-900">{verificationDetails.senderFacilityName}</span>
                 <span className="font-mono text-slate-500 ml-2">({verificationDetails.senderFacilityId})</span>
               </div>
-              <Badge variant="success" size="sm" dot>
-                Verified in Trust Directory
-              </Badge>
+              {senderTrustInfo.status === 'UNTRUSTED' ? (
+                <Badge variant="danger" size="sm" dot>
+                  Untrusted / Revoked
+                </Badge>
+              ) : (
+                <Badge variant="success" size="sm" dot>
+                  {senderTrustInfo.status === 'CHECKING' ? 'Checking Trust Directory...' : 'Verified in Trust Directory'}
+                </Badge>
+              )}
             </div>
-            <div className="text-[11px] text-slate-500 font-mono">
+            <div className="text-[11px] text-slate-500 font-mono break-all">
               Signing Algorithm: {verificationDetails.signingAlgorithm} • Key Fingerprint: {verificationDetails.signingKeyFingerprint}
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-3 text-slate-600">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-slate-600">
             <div>
               <span className="text-[10px] uppercase text-slate-400 block font-semibold">Referral UUID</span>
               <span className="font-mono text-[11px] text-slate-800">{verificationDetails.referralId}</span>
@@ -158,7 +193,7 @@ export default function ReferralVerification({
       {/* Step 2: Content Confidentiality & Key Unwrapping */}
       <Card
         title="2. Recipient Key Unwrapping & Decryption"
-        subtitle="RSA-OAEP Session Key Recovery & AES-256-GCM Decryption"
+        subtitle={verificationDetails.encryptionAlgorithm}
         icon={Lock}
       >
         <form onSubmit={handleDecrypt} className="space-y-4 text-xs">
@@ -168,7 +203,7 @@ export default function ReferralVerification({
               <span className="font-mono text-slate-500 text-[11px]">{verificationDetails.recipientFacilityId}</span>
             </div>
             <p className="text-[11px] text-slate-500">
-              The AES-256 symmetric key is encapsulated specifically for this District Hospital's RSA public key. Enter the local staff PIN to derive the PBKDF2 wrapping key and unwrap your hospital's RSA private key.
+              The AES-256 symmetric key is encapsulated specifically for this District Hospital&apos;s RSA public key. Enter the local staff PIN to derive the PBKDF2 wrapping key and unwrap your hospital&apos;s RSA private key.
             </p>
           </div>
 
@@ -191,7 +226,7 @@ export default function ReferralVerification({
               icon={Unlock}
               className="w-full sm:w-auto"
             >
-              Verify Signature & Decrypt
+              Verify Signature &amp; Decrypt
             </Button>
           </div>
         </form>
