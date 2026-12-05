@@ -155,12 +155,23 @@ export default function GenerateQR({ referral, qrPackage: initialQrPackage, enve
             </div>
 
             {/* QR Code Matrix Viewport */}
-            <div className="relative mx-auto w-64 h-64 bg-slate-900 p-3 rounded-lg flex items-center justify-center shadow-inner">
-              <div
-                className="w-full h-full bg-white rounded p-2 flex items-center justify-center overflow-hidden"
-                dangerouslySetInnerHTML={{ __html: currentFrame?.svg || '' }}
-              />
-              <div className="absolute bottom-1 bg-white/90 px-2 py-0.5 rounded text-[9px] font-mono text-slate-700 font-bold shadow-sm">
+            <div className="relative mx-auto w-72 h-72 bg-slate-900 p-3 rounded-lg flex items-center justify-center shadow-inner">
+              <div className="w-full h-full bg-white rounded p-2 flex items-center justify-center">
+                {currentFrame?.dataUrl ? (
+                  <img
+                    src={currentFrame.dataUrl}
+                    alt={`Encrypted Referral QR Frame ${activeFrame} of ${totalFrames}`}
+                    className="w-full h-full object-contain aspect-square"
+                    style={{ imageRendering: 'pixelated' }}
+                  />
+                ) : (
+                  <div
+                    className="w-full h-full"
+                    dangerouslySetInnerHTML={{ __html: currentFrame?.svg || '' }}
+                  />
+                )}
+              </div>
+              <div className="absolute bottom-1 bg-white/95 px-2 py-0.5 rounded text-[9px] font-mono text-slate-700 font-bold shadow-sm">
                 MLO1 FRAME {activeFrame}/{totalFrames}
               </div>
             </div>
@@ -310,16 +321,27 @@ export default function GenerateQR({ referral, qrPackage: initialQrPackage, enve
             </Button>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-6 text-center">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6 text-center">
             {qrPackage.frames.map((f) => (
               <div key={f.seq} className="border border-slate-200 rounded-lg p-4 bg-slate-50/50 space-y-2">
                 <div className="text-xs font-mono font-bold text-slate-700">
                   Frame {f.seq} of {totalFrames}
                 </div>
-                <div
-                  className="w-48 h-48 mx-auto bg-white p-2 rounded border border-slate-200 flex items-center justify-center overflow-hidden"
-                  dangerouslySetInnerHTML={{ __html: f.svg }}
-                />
+                <div className="w-56 h-56 mx-auto bg-white p-2 rounded border border-slate-200 flex items-center justify-center aspect-square">
+                  {f.dataUrl ? (
+                    <img
+                      src={f.dataUrl}
+                      alt={`Referral QR Frame ${f.seq} of ${totalFrames}`}
+                      className="w-full h-full object-contain aspect-square"
+                      style={{ imageRendering: 'pixelated' }}
+                    />
+                  ) : (
+                    <div
+                      className="w-full h-full"
+                      dangerouslySetInnerHTML={{ __html: f.svg }}
+                    />
+                  )}
+                </div>
                 <div className="text-[10px] font-mono text-slate-400">
                   CRC32: {f.crc32} • {f.chunkLength} bytes
                 </div>
