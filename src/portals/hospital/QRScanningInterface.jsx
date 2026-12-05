@@ -43,7 +43,7 @@ export default function QRScanningInterface({ onNavigate }) {
       setCapturedFrames(3);
       setIsScanning(false);
       setTimeout(() => {
-        if (onNavigate) onNavigate('verification');
+        if (onNavigate) onNavigate('verify');
       }, 1000);
     }, 2500);
 
@@ -66,23 +66,32 @@ export default function QRScanningInterface({ onNavigate }) {
     e.preventDefault();
     if (!manualText.trim()) return;
 
-    const result = session.ingestFrame(manualText.trim());
+    const lines = manualText
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter((l) => l.length > 0);
+
+    let result = null;
+    for (const line of lines) {
+      result = session.ingestFrame(line);
+      if (result.status === 'COMPLETE') break;
+    }
     setSessionStatus(session.getStatus());
 
-    if (result.status === 'COMPLETE') {
+    if (result?.status === 'COMPLETE') {
       setManualNotice('Reassembly Complete! 100% of MLO1 frames collected and CRC32 verified. Transitioning to verification...');
       setTimeout(() => {
         if (onNavigate) {
-          onNavigate('verification', { envelope: result.envelope });
+          onNavigate('verify', { envelope: result.envelope });
         }
-      }, 1200);
-    } else if (result.status === 'CORRUPTED') {
+      }, 800);
+    } else if (result?.status === 'CORRUPTED') {
       setManualNotice(`Frame Corrupted: ${result.error}`);
-    } else if (result.status === 'DUPLICATE') {
+    } else if (result?.status === 'DUPLICATE') {
       setManualNotice(`Duplicate Frame: Frame #${result.seq} was already buffered.`);
-    } else if (result.status === 'INVALID') {
+    } else if (result?.status === 'INVALID') {
       setManualNotice(`Invalid Protocol Frame: ${result.error}`);
-    } else {
+    } else if (result) {
       setManualNotice(`Frame #${result.seq} of ${result.total} buffered successfully.`);
     }
 

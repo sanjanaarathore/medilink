@@ -23,19 +23,30 @@ import {
   Database,
   LogOut
 } from '../../components/common/Icons.jsx';
+import { ROLES, PORTALS } from '../../config/roles.js';
+import { getCurrentSession, logout } from '../../services/authService.js';
 import { generateSyntheticReferral } from '../../utils/syntheticData.js';
 
+const DEFAULT_HOSPITAL_USER = {
+  userId: 'USR-TRIAGE-DH-01',
+  username: 'triage.anita',
+  fullName: 'Anita Desai',
+  role: ROLES.HOSPITAL_TRIAGE,
+  facilityId: 'DH-INDORE-01'
+};
+
 export default function HospitalPortal({ activePortal = 'hospital', onChangePortal = () => {} }) {
-  const [currentUser, setCurrentUser] = useState({
-    userId: 'USR-TRIAGE-DH-01',
-    username: 'triage.anita',
-    fullName: 'Anita Desai',
-    role: 'Emergency Triage Lead',
-    facilityId: 'DH-INDORE-01'
+  const [currentUser, setCurrentUser] = useState(() => {
+    const session = getCurrentSession();
+    if (session && !session.isLocked && session.authorizedPortal === PORTALS.HOSPITAL) {
+      return session;
+    }
+    return DEFAULT_HOSPITAL_USER;
   });
 
   const [activeTab, setActiveTab] = useState('dashboard');
   const [currentReferral, setCurrentReferral] = useState(generateSyntheticReferral());
+  const [receivedEnvelope, setReceivedEnvelope] = useState(null);
 
   const navItems = [
     { key: 'dashboard', label: 'Casualty Overview', icon: Activity },
@@ -53,34 +64,52 @@ export default function HospitalPortal({ activePortal = 'hospital', onChangePort
     return <HospitalLogin onLoginSuccess={(u) => setCurrentUser(u)} />;
   }
 
+  const navigateTab = (tab, payload = {}) => {
+    const normalizedTab = tab === 'verification' ? 'verify' : tab;
+    if (payload.envelope !== undefined) setReceivedEnvelope(payload.envelope);
+    if (payload.referral !== undefined) setCurrentReferral(payload.referral);
+    setActiveTab(normalizedTab);
+  };
+
+  const handleSignOut = () => {
+    logout();
+    setCurrentUser(null);
+  };
+
   const renderContent = () => {
     switch (activeTab) {
       case 'dashboard':
-        return <HospitalDashboard onNavigate={(tab) => setActiveTab(tab)} />;
+        return <HospitalDashboard onNavigate={navigateTab} />;
       case 'reception':
-        return <EmergencyReception onNavigate={(tab) => setActiveTab(tab)} />;
+        return <EmergencyReception onNavigate={navigateTab} />;
       case 'scan':
-        return <QRScanningInterface onNavigate={(tab) => setActiveTab(tab)} />;
+        return <QRScanningInterface onNavigate={navigateTab} />;
       case 'upload':
-        return <QRImageUpload onNavigate={(tab) => setActiveTab(tab)} />;
+        return <QRImageUpload onNavigate={navigateTab} />;
       case 'progress':
-        return <MultiPartQRProgress onNavigate={(tab) => setActiveTab(tab)} />;
+        return <MultiPartQRProgress onNavigate={navigateTab} />;
       case 'verify':
-        return <ReferralVerification currentUser={currentUser} onNavigate={(tab) => setActiveTab(tab)} />;
+        return (
+          <ReferralVerification
+            envelope={receivedEnvelope}
+            currentUser={currentUser}
+            onNavigate={navigateTab}
+          />
+        );
       case 'details':
         return (
           <PatientReferralDetails
             currentUser={currentUser}
             referral={currentReferral}
-            onNavigate={(tab) => setActiveTab(tab)}
+            onNavigate={navigateTab}
           />
         );
       case 'history':
-        return <ReceivedReferralHistory currentUser={currentUser} onNavigate={(tab) => setActiveTab(tab)} />;
+        return <ReceivedReferralHistory currentUser={currentUser} onNavigate={navigateTab} />;
       case 'offlineDb':
         return <HospitalOfflineRecords />;
       default:
-        return <HospitalDashboard onNavigate={(tab) => setActiveTab(tab)} />;
+        return <HospitalDashboard onNavigate={navigateTab} />;
     }
   };
 
@@ -114,7 +143,7 @@ export default function HospitalPortal({ activePortal = 'hospital', onChangePort
       pageDescription={currentHeader.desc}
       headerAction={
         <button
-          onClick={() => setCurrentUser(null)}
+          onClick={handleSignOut}
           className="text-xs font-semibold text-slate-500 hover:text-slate-800 flex items-center gap-1.5 px-3 py-1.5 rounded-md hover:bg-slate-100 transition-colors"
         >
           <LogOut className="w-3.5 h-3.5" />

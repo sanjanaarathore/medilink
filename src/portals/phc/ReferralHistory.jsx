@@ -87,7 +87,7 @@ export default function ReferralHistory({
           variant="outline"
           size="sm"
           icon={QrCode}
-          onClick={() => onNavigate && onNavigate('generateQR')}
+          onClick={() => onNavigate && onNavigate('generateQR', { referral: row, envelope: row.sealedEnvelope })}
         >
           View QR
         </Button>

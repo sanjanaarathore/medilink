@@ -8,9 +8,8 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "test": "vitest run",
-    "test:watch": "vitest",
-    "test:crypto": "vitest run tests/crypto",
+    "test": "node tests/runAll.js",
+    "test:crypto": "node tests/security/cryptographicSecurity.test.js",
     "cap:sync": "cap sync",
     "cap:open:android": "cap open android"
   },

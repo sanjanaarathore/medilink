@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { PortalLayout } from '../../components/layout/PortalLayout.jsx';
 import PhcLogin from './PhcLogin.jsx';
 import PhcDashboard from './PhcDashboard.jsx';
@@ -25,21 +25,52 @@ import {
   Database,
   LogOut
 } from '../../components/common/Icons.jsx';
+import { ROLES, PORTALS } from '../../config/roles.js';
+import { getCurrentSession, logout } from '../../services/authService.js';
+import { getAllPatients } from '../../services/patientService.js';
 import { SYNTHETIC_PATIENTS, generateSyntheticReferral } from '../../utils/syntheticData.js';
 
+const DEFAULT_PHC_USER = {
+  userId: 'USR-DOC-PHC-01',
+  username: 'dr.rajesh',
+  fullName: 'Dr. Rajesh Sharma, MBBS',
+  role: ROLES.PHC_DOCTOR,
+  facilityId: 'PHC-DHAR-04'
+};
+
 export default function PhcPortal({ activePortal = 'phc', onChangePortal = () => {} }) {
-  const [currentUser, setCurrentUser] = useState({
-    userId: 'USR-DOC-PHC-01',
-    username: 'dr.rajesh',
-    fullName: 'Dr. Rajesh Sharma, MBBS',
-    role: 'PHC Medical Officer',
-    facilityId: 'PHC-DHAR-04'
+  const [currentUser, setCurrentUser] = useState(() => {
+    const session = getCurrentSession();
+    if (session && !session.isLocked && session.authorizedPortal === PORTALS.PHC) {
+      return session;
+    }
+    return DEFAULT_PHC_USER;
   });
 
   const [activeTab, setActiveTab] = useState('dashboard');
   const [patients, setPatients] = useState(SYNTHETIC_PATIENTS);
   const [selectedPatient, setSelectedPatient] = useState(SYNTHETIC_PATIENTS[0]);
   const [currentReferral, setCurrentReferral] = useState(generateSyntheticReferral());
+  const [currentQrPackage, setCurrentQrPackage] = useState(null);
+  const [currentEnvelope, setCurrentEnvelope] = useState(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    async function syncPatientsFromDb() {
+      if (!currentUser) return;
+      try {
+        const dbPatients = await getAllPatients(currentUser);
+        if (!cancelled && Array.isArray(dbPatients) && dbPatients.length > 0) {
+          setPatients(dbPatients);
+          setSelectedPatient((prev) => prev || dbPatients[0]);
+        }
+      } catch (err) {
+        console.warn('Unable to sync patient list from IndexedDB:', err.message);
+      }
+    }
+    syncPatientsFromDb();
+    return () => { cancelled = true; };
+  }, [currentUser]);
 
   const navItems = [
     { key: 'dashboard', label: 'Clinical Dashboard', icon: Activity },
@@ -59,9 +90,21 @@ export default function PhcPortal({ activePortal = 'phc', onChangePortal = () =>
     return <PhcLogin onLoginSuccess={(u) => setCurrentUser(u)} />;
   }
 
+  const navigateTab = (tab, payload = {}) => {
+    if (payload.referral) setCurrentReferral(payload.referral);
+    if (payload.qrPackage !== undefined) setCurrentQrPackage(payload.qrPackage);
+    if (payload.envelope !== undefined) setCurrentEnvelope(payload.envelope);
+    setActiveTab(tab);
+  };
+
   const handlePatientRegistered = (newPatient) => {
-    setPatients([newPatient, ...patients]);
+    setPatients((prev) => [newPatient, ...prev]);
     setSelectedPatient(newPatient);
+  };
+
+  const handleSignOut = () => {
+    logout();
+    setCurrentUser(null);
   };
 
   const renderContent = () => {
@@ -69,7 +112,7 @@ export default function PhcPortal({ activePortal = 'phc', onChangePortal = () =>
       case 'dashboard':
         return (
           <PhcDashboard
-            onNavigate={(tab) => setActiveTab(tab)}
+            onNavigate={navigateTab}
             onSelectPatient={(p) => setSelectedPatient(p)}
           />
         );
@@ -78,7 +121,7 @@ export default function PhcPortal({ activePortal = 'phc', onChangePortal = () =>
           <PatientRegistration
             currentUser={currentUser}
             onPatientRegistered={handlePatientRegistered}
-            onNavigate={(tab) => setActiveTab(tab)}
+            onNavigate={navigateTab}
           />
         );
       case 'patientList':
@@ -87,14 +130,14 @@ export default function PhcPortal({ activePortal = 'phc', onChangePortal = () =>
             currentUser={currentUser}
             patients={patients}
             onSelectPatient={(p) => setSelectedPatient(p)}
-            onNavigate={(tab) => setActiveTab(tab)}
+            onNavigate={navigateTab}
           />
         );
       case 'profile':
         return (
           <PatientProfile
             patient={selectedPatient}
-            onNavigate={(tab) => setActiveTab(tab)}
+            onNavigate={navigateTab}
           />
         );
       case 'medicalHistory':
@@ -104,7 +147,7 @@ export default function PhcPortal({ activePortal = 'phc', onChangePortal = () =>
           <ClinicalExamForm
             currentUser={currentUser}
             patient={selectedPatient}
-            onNavigate={(tab) => setActiveTab(tab)}
+            onNavigate={navigateTab}
           />
         );
       case 'createReferral':
@@ -112,32 +155,39 @@ export default function PhcPortal({ activePortal = 'phc', onChangePortal = () =>
           <CreateReferral
             currentUser={currentUser}
             patient={selectedPatient}
-            onReferralReady={(ref) => setCurrentReferral(ref)}
-            onNavigate={(tab) => setActiveTab(tab)}
+            onReferralReady={(ref) => {
+              setCurrentReferral(ref);
+              setCurrentQrPackage(null);
+              setCurrentEnvelope(null);
+            }}
+            onNavigate={navigateTab}
           />
         );
       case 'preview':
         return (
           <ReferralPreview
+            currentUser={currentUser}
             referral={currentReferral}
-            onNavigate={(tab) => setActiveTab(tab)}
+            onNavigate={navigateTab}
           />
         );
       case 'generateQR':
         return (
           <GenerateQR
             referral={currentReferral}
-            onNavigate={(tab) => setActiveTab(tab)}
+            qrPackage={currentQrPackage}
+            envelope={currentEnvelope}
+            onNavigate={navigateTab}
           />
         );
       case 'history':
-        return <ReferralHistory currentUser={currentUser} onNavigate={(tab) => setActiveTab(tab)} />;
+        return <ReferralHistory currentUser={currentUser} onNavigate={navigateTab} />;
       case 'offlineDb':
         return <OfflineRecords />;
       default:
         return (
           <PhcDashboard
-            onNavigate={(tab) => setActiveTab(tab)}
+            onNavigate={navigateTab}
             onSelectPatient={(p) => setSelectedPatient(p)}
           />
         );
@@ -176,7 +226,7 @@ export default function PhcPortal({ activePortal = 'phc', onChangePortal = () =>
       pageDescription={currentHeader.desc}
       headerAction={
         <button
-          onClick={() => setCurrentUser(null)}
+          onClick={handleSignOut}
           className="text-xs font-semibold text-slate-500 hover:text-slate-800 flex items-center gap-1.5 px-3 py-1.5 rounded-md hover:bg-slate-100 transition-colors"
         >
           <LogOut className="w-3.5 h-3.5" />

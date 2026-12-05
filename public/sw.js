@@ -7,6 +7,7 @@
 
 const CACHE_VERSION = 'medilink-v1.0.0';
 const STATIC_CACHE_NAME = `medilink-static-${CACHE_VERSION}`;
+const TAILWIND_CDN_URL = 'https://cdn.tailwindcss.com/';
 
 // Pre-cached core application shell assets
 const PRECACHE_ASSETS = [
@@ -22,8 +23,13 @@ const PRECACHE_ASSETS = [
 // Install: Pre-cache core shell resources
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(STATIC_CACHE_NAME).then((cache) => {
-      return cache.addAll(PRECACHE_ASSETS);
+    caches.open(STATIC_CACHE_NAME).then(async (cache) => {
+      await cache.addAll(PRECACHE_ASSETS);
+      try {
+        const twReq = new Request(TAILWIND_CDN_URL, { mode: 'no-cors' });
+        const twRes = await fetch(twReq);
+        if (twRes) await cache.put(TAILWIND_CDN_URL, twRes);
+      } catch (_) {}
     }).then(() => {
       return self.skipWaiting();
     })
@@ -55,6 +61,21 @@ self.addEventListener('fetch', (event) => {
 
   // Ignore non-GET requests
   if (request.method !== 'GET') {
+    return;
+  }
+
+  // Cache Tailwind runtime script across offline reloads
+  if (url.origin === 'https://cdn.tailwindcss.com') {
+    event.respondWith(
+      caches.match(TAILWIND_CDN_URL).then((cached) => {
+        if (cached) return cached;
+        return fetch(new Request(TAILWIND_CDN_URL, { mode: 'no-cors' })).then((res) => {
+          const clone = res.clone();
+          caches.open(STATIC_CACHE_NAME).then((c) => c.put(TAILWIND_CDN_URL, clone));
+          return res;
+        });
+      })
+    );
     return;
   }
 

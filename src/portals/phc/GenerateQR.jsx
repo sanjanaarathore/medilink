@@ -19,6 +19,7 @@ export default function GenerateQR({ referral, qrPackage: initialQrPackage, enve
   const [isPlaying, setIsPlaying] = useState(true);
   const [fps, setFps] = useState(2); // 2 FPS default
   const [viewMode, setViewMode] = useState('carousel'); // 'carousel' or 'printable'
+  const [copiedFrames, setCopiedFrames] = useState(false);
 
   const activeReferral = referral || generateSyntheticReferral();
 
@@ -74,6 +75,23 @@ export default function GenerateQR({ referral, qrPackage: initialQrPackage, enve
         downloadSvgImage(f.svg, `MediLink_QR_${refIdShort}_Frame_${f.seq}_of_${totalFrames}.svg`);
       }, idx * 200);
     });
+  };
+
+  const serializedFramesText = useMemo(
+    () => qrPackage.frames.map((f) => f.frameString).join('\n'),
+    [qrPackage]
+  );
+
+  const handleCopyFrames = async () => {
+    try {
+      if (navigator?.clipboard?.writeText) {
+        await navigator.clipboard.writeText(serializedFramesText);
+      }
+      setCopiedFrames(true);
+      setTimeout(() => setCopiedFrames(false), 2500);
+    } catch (_) {
+      setCopiedFrames(false);
+    }
   };
 
   return (
@@ -238,6 +256,15 @@ export default function GenerateQR({ referral, qrPackage: initialQrPackage, enve
                     className="flex-1"
                   >
                     Download All ({totalFrames})
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    data-mlo1-frames={serializedFramesText}
+                    onClick={handleCopyFrames}
+                    className="flex-1"
+                  >
+                    {copiedFrames ? 'Copied Frames!' : 'Copy MLO1 Frames'}
                   </Button>
                   <Button
                     variant="primary"

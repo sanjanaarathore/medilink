@@ -21,14 +21,24 @@ import {
   RefreshCw,
   LogOut
 } from '../../components/common/Icons.jsx';
+import { ROLES, PORTALS } from '../../config/roles.js';
+import { getCurrentSession, logout } from '../../services/authService.js';
+
+const DEFAULT_ADMIN_USER = {
+  userId: 'USR-ADMIN-01',
+  username: 'admin.patel',
+  fullName: 'Suresh Patel',
+  role: ROLES.ADMIN,
+  facilityId: 'DH-INDORE-01'
+};
 
 export default function AdminPortal({ activePortal = 'admin', onChangePortal = () => {} }) {
-  const [currentUser, setCurrentUser] = useState({
-    userId: 'USR-ADMIN-01',
-    username: 'admin.patel',
-    fullName: 'Suresh Patel',
-    role: 'System Administrator',
-    facilityId: 'DH-INDORE-01'
+  const [currentUser, setCurrentUser] = useState(() => {
+    const session = getCurrentSession();
+    if (session && !session.isLocked && session.authorizedPortal === PORTALS.ADMIN) {
+      return session;
+    }
+    return DEFAULT_ADMIN_USER;
   });
   const [activeTab, setActiveTab] = useState('dashboard');
 
@@ -46,6 +56,11 @@ export default function AdminPortal({ activePortal = 'admin', onChangePortal = (
   if (!currentUser) {
     return <AdminLogin onLoginSuccess={(user) => setCurrentUser(user)} />;
   }
+
+  const handleSignOut = () => {
+    logout();
+    setCurrentUser(null);
+  };
 
   const renderContent = () => {
     switch (activeTab) {
@@ -99,7 +114,7 @@ export default function AdminPortal({ activePortal = 'admin', onChangePortal = (
       pageDescription={currentHeader.desc}
       headerAction={
         <button
-          onClick={() => setCurrentUser(null)}
+          onClick={handleSignOut}
           className="text-xs font-semibold text-slate-500 hover:text-slate-800 flex items-center gap-1.5 px-3 py-1.5 rounded-md hover:bg-slate-100 transition-colors"
         >
           <LogOut className="w-3.5 h-3.5" />

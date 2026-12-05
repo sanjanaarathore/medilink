@@ -98,7 +98,7 @@ export default function ReceivedReferralHistory({
           variant="outline"
           size="sm"
           icon={Eye}
-          onClick={() => onNavigate && onNavigate('details')}
+          onClick={() => onNavigate && onNavigate('details', { referral: row })}
         >
           View Chart
         </Button>
