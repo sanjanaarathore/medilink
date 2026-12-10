@@ -11,6 +11,7 @@ import { assertPermission } from './authService.js';
 import { PERMISSIONS } from '../config/roles.js';
 import { logAuditEvent, AUDIT_ACTIONS } from './auditService.js';
 import { enqueueSyncItem, SYNC_ENTITY_TYPE } from './syncService.js';
+import { syncPatientToCloud } from './cloudSyncService.js';
 
 /**
  * Generates a unique, standardized patient identifier.
@@ -76,6 +77,7 @@ export async function registerPatient(patientData, callerUser) {
   };
 
   await putRecord(STORES.PATIENTS, completeRecord);
+  void syncPatientToCloud(completeRecord);
   await enqueueSyncItem({
     entityType: SYNC_ENTITY_TYPE.PATIENT,
     entityId: patientId,
@@ -113,6 +115,7 @@ export async function updatePatient(patientId, updates, callerUser) {
 
   validatePatient(merged);
   await putRecord(STORES.PATIENTS, merged);
+  void syncPatientToCloud(merged);
   await logAuditEvent(AUDIT_ACTIONS.PATIENT_UPDATED, callerUser.userId, callerUser.facilityId, `Updated demographics for ${patientId}`);
 
   return merged;
@@ -150,6 +153,7 @@ export async function recordPatientVitals(patientId, vitalsData, callerUser) {
   existing.updatedAt = new Date().toISOString();
 
   await putRecord(STORES.PATIENTS, existing);
+  void syncPatientToCloud(existing);
   await logAuditEvent(AUDIT_ACTIONS.VITALS_RECORDED, callerUser.userId, callerUser.facilityId, `Recorded clinical vitals for ${patientId}`);
 
   return existing;

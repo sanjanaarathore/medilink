@@ -79,9 +79,13 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Strictly NEVER cache sensitive API or clinical paths in HTTP Cache Storage
-  if (url.pathname.startsWith('/api/') || url.pathname.includes('/clinical/') || url.pathname.includes('/referrals/')) {
-    event.respondWith(fetch(request));
+  // Strictly NEVER cache sensitive API, clinical, or Firebase/Firestore cloud sync paths
+  if (
+    url.origin !== self.location.origin ||
+    url.pathname.startsWith('/api/') ||
+    url.pathname.includes('/clinical/') ||
+    url.pathname.includes('/referrals/')
+  ) {
     return;
   }
 

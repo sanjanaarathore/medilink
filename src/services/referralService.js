@@ -18,6 +18,10 @@ import {
   ensureDefaultFacilityKeysSeeded
 } from './keyManagementService.js';
 import { chunkReferralEnvelope } from '../qr/qrEngine.js';
+import {
+  syncOutgoingReferralToCloud,
+  syncReceivedReferralToCloud,
+} from './cloudSyncService.js';
 import { enqueueSyncItem, SYNC_ENTITY_TYPE } from './syncService.js';
 
 export const REFERRAL_STATUS = Object.freeze({
@@ -82,6 +86,7 @@ export async function createReferral(referralInput, callerUser) {
 
   // Persist to local outgoing store
   await putRecord(STORES.REFERRALS_OUTGOING, referralRecord);
+  void syncOutgoingReferralToCloud(referralRecord);
   await enqueueSyncItem({
     entityType: SYNC_ENTITY_TYPE.REFERRAL,
     entityId: referralId,
@@ -154,6 +159,7 @@ export async function sealReferralPackage(referralId, callerUser, pin = '1234') 
   referral.qrFramesCount = qrPackage.totalFrames;
   referral.updatedAt = new Date().toISOString();
   await putRecord(STORES.REFERRALS_OUTGOING, referral);
+  void syncOutgoingReferralToCloud(referral);
 
   await logAuditEvent(
     AUDIT_ACTIONS.REFERRAL_DISPATCHED,
@@ -271,6 +277,7 @@ export async function ingestDecryptedReferral(decryptedRecord, callerUser) {
   };
 
   await putRecord(STORES.REFERRALS_RECEIVED, receivedRecord);
+  void syncReceivedReferralToCloud(receivedRecord);
   await enqueueSyncItem({
     entityType: SYNC_ENTITY_TYPE.REFERRAL,
     entityId: receivedRecord.referralId,
@@ -312,6 +319,7 @@ export async function updateReferralDisposition(referralId, triageStatus, assign
   existing.updatedAt = new Date().toISOString();
 
   await putRecord(STORES.REFERRALS_RECEIVED, existing);
+  void syncReceivedReferralToCloud(existing);
   await logAuditEvent(
     AUDIT_ACTIONS.PATIENT_ADMITTED,
     callerUser.userId,

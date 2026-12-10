@@ -3,6 +3,7 @@ import { DataTable } from '../../components/common/Card.jsx';
 import { Button, Badge } from '../../components/common/Button.jsx';
 import { Send, QrCode } from '../../components/common/Icons.jsx';
 import { getOutgoingReferrals } from '../../services/referralService.js';
+import { subscribeCloudUpdates } from '../../services/cloudSyncService.js';
 
 export default function ReferralHistory({
   currentUser = { userId: 'USR-DOC-PHC-01', role: 'PHC_DOCTOR', facilityId: 'PHC-DHAR-04' },
@@ -23,6 +24,11 @@ export default function ReferralHistory({
       }
     }
     loadHistory();
+    return subscribeCloudUpdates((detail) => {
+      if (detail?.collection === 'referrals') {
+        loadHistory();
+      }
+    });
   }, [currentUser]);
 
   const columns = [

@@ -3,6 +3,7 @@ import { DataTable } from '../../components/common/Card.jsx';
 import { Button } from '../../components/common/Button.jsx';
 import { Users, Plus, Send, Stethoscope } from '../../components/common/Icons.jsx';
 import { getAllPatients } from '../../services/patientService.js';
+import { subscribeCloudUpdates } from '../../services/cloudSyncService.js';
 
 export default function PatientList({
   currentUser = { userId: 'USR-DOC-PHC-01', role: 'PHC_DOCTOR', facilityId: 'PHC-DHAR-04' },
@@ -25,6 +26,11 @@ export default function PatientList({
 
   useEffect(() => {
     loadPatients();
+    return subscribeCloudUpdates((detail) => {
+      if (detail?.collection === 'patients') {
+        loadPatients();
+      }
+    });
   }, []);
 
   const columns = [

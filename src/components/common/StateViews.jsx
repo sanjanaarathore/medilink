@@ -1,5 +1,6 @@
 import React from 'react';
 import { AlertCircle, AlertTriangle, Inbox, RefreshCw, Wifi, WifiOff } from './Icons.jsx';
+import { getCloudSyncState, subscribeCloudSyncState } from '../../services/cloudSyncService';
 
 export function LoadingState({ message = 'Loading records...' }) {
   return (
@@ -54,35 +55,50 @@ export function ErrorState({
 }
 
 /**
- * Displays live online/offline network indicator.
+ * Displays live online/offline network and Firestore cloud sync indicator.
  */
 export function OfflineBadge() {
-  const [isOffline, setIsOffline] = React.useState(!navigator.onLine);
+  const [syncState, setSyncState] = React.useState(() => getCloudSyncState());
 
   React.useEffect(() => {
-    const handleOnline = () => setIsOffline(false);
-    const handleOffline = () => setIsOffline(true);
-    window.addEventListener('online', handleOnline);
-    window.addEventListener('offline', handleOffline);
-    return () => {
-      window.removeEventListener('online', handleOnline);
-      window.removeEventListener('offline', handleOffline);
-    };
+    return subscribeCloudSyncState(setSyncState);
   }, []);
 
+  const isOffline = !syncState.isOnline;
+
   return (
-    <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium bg-slate-100 border border-slate-200 text-slate-700">
+    <div
+      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium bg-slate-100 border border-slate-200 text-slate-700"
+      title={
+        syncState.lastSyncedAt
+          ? `Last cloud sync: ${new Date(syncState.lastSyncedAt).toLocaleTimeString()}`
+          : syncState.lastError || 'Local IndexedDB active'
+      }
+    >
       {isOffline ? (
         <>
           <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse" />
           <WifiOff className="w-3.5 h-3.5 text-amber-600" />
-          <span className="text-amber-800 font-medium">Offline Mode</span>
+          <span className="text-amber-800 font-medium">
+            {syncState.hasPendingWrites ? 'Offline (Sync Queued)' : 'Offline Mode'}
+          </span>
+        </>
+      ) : syncState.isSyncing ? (
+        <>
+          <RefreshCw className="w-3.5 h-3.5 text-teal-600 animate-spin" />
+          <span className="text-teal-800 font-medium">Syncing Cloud...</span>
+        </>
+      ) : syncState.isSyncActive ? (
+        <>
+          <span className="w-2 h-2 rounded-full bg-emerald-500" />
+          <Wifi className="w-3.5 h-3.5 text-emerald-600" />
+          <span className="text-emerald-800 font-medium">Online (Sync Active)</span>
         </>
       ) : (
         <>
           <span className="w-2 h-2 rounded-full bg-emerald-500" />
           <Wifi className="w-3.5 h-3.5 text-emerald-600" />
-          <span className="text-emerald-800 font-medium">Online (Sync Active)</span>
+          <span className="text-emerald-800 font-medium">Online (Local Ready)</span>
         </>
       )}
     </div>

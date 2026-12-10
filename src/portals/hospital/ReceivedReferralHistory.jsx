@@ -3,6 +3,7 @@ import { DataTable } from '../../components/common/Card.jsx';
 import { Button, Badge } from '../../components/common/Button.jsx';
 import { Inbox, Eye } from '../../components/common/Icons.jsx';
 import { getReceivedReferrals } from '../../services/referralService.js';
+import { subscribeCloudUpdates } from '../../services/cloudSyncService.js';
 
 export default function ReceivedReferralHistory({
   currentUser = { userId: 'USR-TRIAGE-DH-01', role: 'HOSPITAL_TRIAGE', facilityId: 'DH-INDORE-01' },
@@ -23,6 +24,11 @@ export default function ReceivedReferralHistory({
       }
     }
     loadReceived();
+    return subscribeCloudUpdates((detail) => {
+      if (detail?.collection === 'receivedReferrals') {
+        loadReceived();
+      }
+    });
   }, [currentUser]);
 
   const columns = [

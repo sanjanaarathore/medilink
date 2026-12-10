@@ -1,9 +1,10 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { PORTALS } from './config/roles';
 import AdminPortal from './portals/admin';
 import PhcPortal from './portals/phc';
 import HospitalPortal from './portals/hospital';
 import { ErrorBoundary } from './components/common/ErrorBoundary.jsx';
+import { startCloudSyncListeners } from './services/cloudSyncService';
 
 /**
  * MediLink Offline Root Switchboard
@@ -22,6 +23,13 @@ function getInitialPortal() {
 
 export default function App() {
   const [activePortal, setActivePortal] = useState(getInitialPortal);
+
+  useEffect(() => {
+    const stopSync = startCloudSyncListeners();
+    return () => {
+      if (typeof stopSync === 'function') stopSync();
+    };
+  }, []);
 
   return (
     <ErrorBoundary onReset={() => setActivePortal(PORTALS.PHC)}>

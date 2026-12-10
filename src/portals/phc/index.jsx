@@ -29,6 +29,7 @@ import { ROLES, PORTALS } from '../../config/roles.js';
 import { getCurrentSession, logout } from '../../services/authService.js';
 import { getAllPatients } from '../../services/patientService.js';
 import { ensureDefaultFacilityKeysSeeded } from '../../services/keyManagementService.js';
+import { subscribeCloudUpdates } from '../../services/cloudSyncService.js';
 import { SYNTHETIC_PATIENTS, generateSyntheticReferral } from '../../utils/syntheticData.js';
 
 const DEFAULT_PHC_USER = {
@@ -71,7 +72,15 @@ export default function PhcPortal({ activePortal = 'phc', onChangePortal = () =>
       }
     }
     syncPatientsFromDb();
-    return () => { cancelled = true; };
+    const unsubCloud = subscribeCloudUpdates((detail) => {
+      if (detail?.collection === 'patients') {
+        syncPatientsFromDb();
+      }
+    });
+    return () => {
+      cancelled = true;
+      unsubCloud();
+    };
   }, [currentUser]);
 
   const navItems = [
